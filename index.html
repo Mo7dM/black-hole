@@ -4,13 +4,26 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Black hole in text</title>
-<meta name="claude:search" content="A live black hole drawn entirely with glowing text characters. Drag to orbit it and watch light bend around it, tap to throw in a star and see gravity tear it apart. Dark night scene above a lake that reflects the light. Also known as an ASCII art black hole, a gravitational lensing simulation or a WebGL creative coding toy.">
+<meta name="claude:search" content="A live black hole drawn entirely with glowing text characters. Drag to orbit it and watch light bend around it, scroll or pinch to zoom, and tap or hold to throw in a star and see gravity tear it apart. Dark night scene above a lake that reflects the light. Also known as an ASCII art black hole, a gravitational lensing simulation or a WebGL creative coding toy.">
+<meta name="description" content="A live black hole drawn entirely with text characters. Drag to orbit, pinch to zoom, tap to throw in a star.">
+<meta name="theme-color" content="#000000">
+<link rel="canonical" href="https://mo7dm.github.io/black-hole/">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Black hole in text">
+<meta property="og:description" content="A live black hole drawn entirely with text characters. Throw in a star and watch it get torn apart.">
+<meta property="og:url" content="https://mo7dm.github.io/black-hole/">
+<meta property="og:image" content="https://mo7dm.github.io/black-hole/preview.jpg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="A glowing black hole made of text characters above a dark lake">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32'/%3E%3Ccircle cx='16' cy='16' r='10' fill='none' stroke='%23ffb35c' stroke-width='5'/%3E%3C/svg%3E">
 <style>
 :root{color-scheme:dark}
 *{box-sizing:border-box}
 html,body{height:100%;margin:0;background:#000;overflow:hidden}
 body{color:#e9dfd0;font:16px/1.45 Consolas,ui-monospace,Menlo,"DejaVu Sans Mono",monospace;text-shadow:0 0 8px #000,0 0 2px #000}
-canvas{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:none;cursor:grab}
+canvas{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;cursor:grab}
 canvas:active{cursor:grabbing}
 canvas:focus-visible{outline:2px solid #ffb35c;outline-offset:-4px}
 p{margin:0}
@@ -19,7 +32,7 @@ p{margin:0}
 </style>
 </head>
 <body>
-<canvas id="sky" tabindex="0" aria-label="A black hole drawn with text characters. Arrow keys orbit the camera, space throws in a star."></canvas>
+<canvas id="sky" tabindex="0" role="application" aria-label="A black hole drawn with text characters. Arrow keys orbit the camera, plus and minus zoom, space throws in a star."></canvas>
 <p id="fail" hidden>This page needs WebGL 2, which this browser has turned off or doesn't support. Try a current version of Chrome, Safari, Edge or Firefox.</p>
 
 <script>
@@ -46,7 +59,7 @@ const QUAD = HEAD + `void main(){ gl_Position = vec4(vec2(gl_VertexID % 2, gl_Ve
 
 // One pixel here is one character cell. Rows count down from the top.
 const LIGHT = HEAD + `
-uniform vec2 cell, centre; uniform float unit, age, size, edge, feed, sunR, heat, time, boom; uniform int rays;
+uniform vec2 cell, centre; uniform float unit, age, size, edge, feed, sunR, heat, time, boom, waveR, waveK; uniform int rays;
 uniform vec3 toward, right, up;
 out vec4 color;
 const vec3 GOLD = vec3(1,.62,.22), WHITE = vec3(1,.95,.88), PINK = vec3(1,.22,.45), CYAN = vec3(.25,.7,1);
@@ -68,6 +81,8 @@ vec3 disk(vec3 p, vec3 ray, inout float clear){
   float shift = sqrt(1. - beta * beta) / (1. - beta * toward);
   float fade = clamp((edge - r) / 2., 0., 1.) * clamp((r - 3.) / .3, 0., 1.);
   float power = 3.1 * pow(3. / r, 1.5) * (.18 + 1.5 * tex) * pow(shift, 1.7) * fade * (1. + feed);
+  float ripple = (r - waveR) / .8;
+  power *= 1. + waveK * exp(-ripple * ripple);       // ripple from the last meal
   vec3 rgb = mix(mix(GOLD, PINK, clamp((r - 5.) / 6., 0., 1.)), WHITE, clamp(power / 2.2, 0., 1.));
   vec3 glow = power * clear * rgb;
   clear *= 1. - .75 * fade;
@@ -120,9 +135,9 @@ void main(){
     c += g / float(rays);
   }
   if (boom >= 0. && boom < 4.) {
-    float d = length(at), R = 13. * (1. - exp(-1.6 * boom)) + .2;
+    float d = length(at), R = 13. * (1. - exp(-1.6 * boom)) + .2, ring = (d - R) / (.22 + .3 * boom);
     c += 4.5 * exp(-boom * 9.) * exp(-d / (1. + 5. * min(1., boom * 8. + .3))) * WHITE;
-    c += 1.3 * exp(-pow((d - R) / (.22 + .3 * boom), 2.)) * exp(-1.7 * boom) * CYAN;
+    c += 1.3 * exp(-ring * ring) * exp(-1.7 * boom) * CYAN;
   }
   color = vec4(c, 1);
 }`;
@@ -193,9 +208,10 @@ void main(){
 
 // ---------- WebGL plumbing ----------
 let gl, programs, scene, light, near, far, spare, letters, sprites, buffer;
-let W, H, dpr, cw, ch, shore, cols, rows, unit, cx, cy, sprite;
+let W, H, dpr, cw, ch, shore, cols, rows, base, unit, cx, cy, sprite;
+let zoom = 1, zoomTo = 1;
 let quality = 1;                       // 1 = four rays per character, below that = one
-const LIMIT = 26000, data = new Float32Array(LIMIT * 7);
+const LIMIT = 40000, data = new Float32Array(LIMIT * 7);
 let count = 0;
 
 function program(vs, fs) {
@@ -275,12 +291,14 @@ function setup() {
 }
 
 function resize() {
+  const oldW = W, oldH = H;
   const w = max(1, canvas.clientWidth), h = max(1, canvas.clientHeight);
   dpr = min(devicePixelRatio || 1, 2) * min(1, quality + .25);
   W = canvas.width = round(w * dpr); H = canvas.height = round(h * dpr);
+  if (oldW) for (const s of [held, ghost]) if (s) { s.px *= W / oldW; s.py *= H / oldH; }
   cw = max(4, round(clamp(w / 120, 5.5, 9) * dpr)); ch = round(cw * 1.62);
   cols = ceil(W / cw); rows = floor(H * .81 / ch); shore = rows * ch;
-  unit = min(W / 19, shore / 19); cx = W / 2; cy = shore * .47;
+  base = min(W / 19, shore / 19); unit = base * zoom; cx = W / 2; cy = shore * .47;
   sprite = round(ch * 1.35);
   for (const l of [scene, light, near, far, ...(spare || [])]) if (l) { gl.deleteTexture(l.tex); gl.deleteFramebuffer(l.fbo); }
   for (const a of [letters, sprites]) if (a) gl.deleteTexture(a.tex);
@@ -294,7 +312,9 @@ function resize() {
 
 function put(x, y, size, glyph, rgb, k) {
   if (k < .01 || count === LIMIT || x < 0 || x > W || y < 0 || y > shore) return;
-  data.set([x, y, size, glyph, rgb[0] * k, rgb[1] * k, rgb[2] * k], 7 * count++);
+  const o = 7 * count++;
+  data[o] = x; data[o + 1] = y; data[o + 2] = size; data[o + 3] = glyph;
+  data[o + 4] = rgb[0] * k; data[o + 5] = rgb[1] * k; data[o + 6] = rgb[2] * k;
 }
 
 // ---------- the shore ----------
@@ -306,10 +326,11 @@ function stroke(points, out) {
     for (let k = .5; k < n; k++) out.push([x0 + (x1 - x0) * k / n, y0 + (y1 - y0) * k / n, slope(x1 - x0, y1 - y0)]);
   }
 }
+const hillY = x => { const s = shore / 884, u = x / s; return shore - s * (8 + 26 * Math.abs(sin(u / 170 + 1)) + 9 * Math.abs(sin(u / 47))); };
 function buildShore() {
   ridge = [];
-  const s0 = shore / 884, hill = [];
-  for (let x = 0; x <= W; x += ch) { const u = x / s0; hill.push([x, shore - s0 * (8 + 26 * Math.abs(sin(u / 170 + 1)) + 9 * Math.abs(sin(u / 47)))]); }
+  const hill = [];
+  for (let x = 0; x <= W; x += ch) hill.push([x, hillY(x)]);
   stroke(hill, ridge);
 }
 
@@ -328,7 +349,8 @@ const SPARKS = many(1400, () => {
 
 // ---------- state ----------
 const BIRTH = 3.2;                     // seconds the dying star lasts
-let clock = calm ? 12 : 0, time = 0, feed = 0, focus = 0, bodies = [];
+let clock = calm ? 12 : 0, time = 0, feed = 0, focus = 0, bodies = [], ghost = null, wave = { age: 9, k: 0 };
+let touched = false, nextVisit = 5;     // until someone touches the page, stars fall in by themselves
 let yaw = 0, pitch = .2, spinYaw = 0, spinPitch = 0, held = null, idle = 0, camera;
 
 function aim() {
@@ -349,25 +371,49 @@ function project(p) {
   return [cx + unit * x, cy - unit * y];
 }
 
-function throwStar(px, py) {
-  if (clock < BIRTH + 1) return;
-  let X = (px - cx) / unit, Y = (cy - py) / unit;
-  const d = hypot(X, Y) || 1, k = max(d, 7) / d;
-  if (hypot(X, Y) < .01) X = 1;
-  X *= k; Y *= k;
+/** How big the star under the finger has grown, 0 to 1. */
+const charge = () => held && !held.moved && clock > BIRTH + 1 ? smooth(.4, 2.1, (performance.now() - held.start) / 1000) : 0;
+
+/** Where a star can be: outside the disk's inner part and above the water. */
+function place(px, py) {
+  let x = px - cx, y = min(py, shore - unit) - cy;
+  const d = hypot(x, y), k = max(d, 7 * unit) / (d || 1);
+  if (d < 1) return [min(cx + 7 * unit, W - unit), cy];
+  x *= k; y *= k;
+  const low = shore - unit - cy;
+  if (y > low) { y = low; x = Math.sign(x || 1) * max(Math.abs(x), sqrt(max(0, 49 * unit * unit - y * y))); }
+  return [clamp(cx + x, unit, W - unit), max(cy + y, unit)];       // zoomed in, stay on the screen
+}
+
+/** Let a half-grown star shrink away when the gesture turns into something else. */
+function letGo() {
+  const grown = charge();
+  if (grown) ghost = { px: held.px, py: held.py, tint: held.tint, grown };
+}
+
+function visit(dt) {
+  if (touched || calm || clock < BIRTH + 1 || (nextVisit -= dt) > 0) return;
+  nextVisit = 15;
+  throwStar(place(W * pick([.1, .9]), shore * span(.1, .3)), span(.3, .8));
+}
+
+function throwStar([px, py], power = 0, tint = pick(STAR_TINTS)) {
+  if (clock < BIRTH + 1) { touched = false; nextVisit = 0; return; }     // too early: answer with a star once the hole is born
+  const X = (px - cx) / unit, Y = (cy - py) / unit;
   const p = [0, 1, 2].map(i => camera.right[i] * X + camera.up[i] * Y), r = hypot(...p);
   // sideways push along the disk's rotation, too slow to stay in orbit
   let v = [p[2], 0, -p[0]];
   if (hypot(...v) < r * .3) v = camera.right.slice();
-  const speed = .97 * sqrt(GM * r) / (r - 1) / hypot(...v), tint = pick(STAR_TINTS);
-  if (bodies.length >= 12) bodies.shift();
-  bodies.push({ age: 0, tint, bits: many(240, () => {
-    const o = [bell(), bell(), bell()].map(q => q * .22);
+  const speed = .97 * sqrt(GM * r) / (r - 1) / hypot(...v);
+  const total = round(200 + 460 * power), wide = .42 + .38 * power;
+  while (bodies.reduce((n, b) => n + b.bits.length, total) > 2600) bodies.shift();
+  bodies.push({ age: 0, tint, power, total, bits: many(total, () => {
+    const o = [bell(), bell(), bell()].map(q => q * wide);
     return { p: p.map((q, i) => q + o[i]), v: v.map(q => q * speed + bell() * .35), g: code(pick('*+x.')) };
   }) });
 }
 
-const falling = b => b.bits.length > 90 && b.age < 11;     // still recognisable as a star
+const falling = b => b.bits.length > b.total * .375 && b.age < 11;     // still recognisable as a star
 function fallIn(dt) {
   for (const b of bodies) {
     b.age += dt;
@@ -375,7 +421,7 @@ function fallIn(dt) {
       const h = dt / 4, drag = exp(-.05 * h), flat = exp(-.5 * h);
       for (const { p, v } of b.bits) {
         const r = hypot(p[0], p[1], p[2]);
-        if (r < 1.4) { p[0] = NaN; feed = min(feed + .006, 1.6); continue; }
+        if (r < 1.4) { p[0] = NaN; feed = min(feed + .005, .9); continue; }
         if (!(r > 0)) continue;
         const a = -GM / ((r - 1) * (r - 1)) / r * h;      // gravity, steeper near the horizon
         for (let i = 0; i < 3; i++) { v[i] = (v[i] + p[i] * a) * drag; p[i] += v[i] * h; }
@@ -383,47 +429,62 @@ function fallIn(dt) {
       }
     }
     b.bits = b.bits.filter(({ p }) => p[0] === p[0] && hypot(...p) < 60);
+    if (!b.eaten && !falling(b)) { b.eaten = true; wave = { age: 0, k: 1 + 2.5 * b.power }; }
   }
   bodies = bodies.filter(b => b.bits.length && b.age < 16);
 }
 
 // ---------- drawing ----------
+function drawGrowing({ px, py, tint }, grown) {
+  const n = round(40 + 260 * grown), R = unit * (.25 + .75 * grown) * (1 + .06 * sin(9 * time));
+  for (let i = 0; i < n; i++) {
+    const a = i * 2.4 + time * (4 - 2.5 * i / n), d = R * sqrt(i / n);
+    put(px + d * cos(a), py + d * sin(a), sprite, code('*+x.'[i % 4]), tint, 2.6 - 1.6 * i / n);
+  }
+}
+
 function drawPoints(age, mass) {
-  const S = sprite, lens = 3 * mass;
+  // the sky is far away, so it barely zooms
+  const S = sprite, trail = quality < 1 ? 2 : 4, far = base * zoom ** .3, lens = 3 * mass * unit / far;
+  const wide = max(1, (W / 2 / far + 4) / 24), tall = max(1, (shore * .53 / far + 3) / 12);
   for (const s of STARS) {
-    let x = s.x + .5 * s.z * sin(time * .2) - 3 * s.z * sin(yaw), y = s.y + 2 * s.z * sin(pitch);
+    const x = s.x * wide + .5 * s.z * sin(time * .2) - 3 * s.z * sin(yaw), y = s.y * tall + 2 * s.z * sin(pitch);
     const r = hypot(x, y) + 1e-6, bent = (r + sqrt(r * r + 4 * lens * lens)) / 2;
-    put(cx + unit * x * bent / r, cy + unit * y * bent / r, S, s.g, s.c, .75 * s.z * (.55 + .45 * sin(s.k * time + s.p)) * min(bent / r, 3));
+    const px = cx + far * x * bent / r, py = cy + far * y * bent / r;
+    if (py < hillY(px)) put(px, py, S, s.g, s.c, .75 * s.z * (.55 + .45 * sin(s.k * time + s.p)) * min(bent / r, 3));
   }
   if (age > 0) {
     const on = smooth(0, 1.2, age);
-    for (const f of FALL) for (let lag = 0; lag < 4; lag++) {
+    for (const f of FALL) for (let lag = 0; lag < trail; lag++) {
       const u = (f.p + max(0, age - lag * .05) * .28) % 1, r = 5 + 13 * (1 - u) ** .7, a = f.a - 26 * r ** -.9 - .3 * age;
       const at = project([r * cos(a), f.h * r / 8, r * sin(a)]);
       if (at) put(at[0], at[1], S, code(lag ? '.' : '*'), PINK.map((c, i) => c + (GOLD[i] - c) * u), 1.3 * on * sin(PI * u) * (1 - .25 * lag));
     }
     const reach = (6 + 1.5 * min(feed, 1)) * smooth(1.2, 2.6, age), bright = (.4 + 1.1 * feed) * smooth(1.2, 1.8, age);
+    const behind = 1 - smooth(.7, .95, Math.abs(camera.toward[1]));      // seen from above, the disk hides the far jet
     for (const j of JET) {
       const u = (j.p + age * 1.1) % 1, h = 1.2 + u * reach, w = j.w * (.1 + .05 * h), a = j.a + 5 * age - .9 * h;
       const at = project([w * cos(a), j.s * h, w * sin(a)]), m = .6 * (1 - u) ** 3;
-      if (at) put(at[0], at[1], S, j.g, CYAN.map((c, i) => c * (1 - m) + WHITE[i] * m), bright * (1 - u) ** 1.2);
+      if (at) put(at[0], at[1], S, j.g, CYAN.map((c, i) => c * (1 - m) + WHITE[i] * m), bright * (1 - u) ** 1.2 * (j.s * camera.toward[1] < 0 ? behind : 1));
     }
   }
   if (age >= 0 && age < 3.6) for (const s of SPARKS) {
     const fade = 1 - age / s.life;
     if (fade <= 0) continue;
     const hot = exp(-3 * age), rgb = s.c.map((c, i) => c + (WHITE[i] - c) * hot);
-    for (let lag = 0; lag < 6; lag++) {
+    for (let lag = 0; lag < trail + 2; lag++) {
       const t = max(0, age - lag * .045), d = unit * 10 * (1 - exp(-1.9 * t));
       put(cx + s.x * d, cy - s.y * d + unit * .28 * t * t, lag || !s.big ? S : S * 1.6, lag ? s.line : s.g, rgb,
         fade * (lag ? .75 * .72 ** lag : 1.2 + .5 * sin(40 * age + 9 * s.life)));
     }
   }
+  if (charge()) drawGrowing(held, charge());
+  if (ghost) drawGrowing(ghost, ghost.grown);
   for (const b of bodies) {
     const fade = 1 - smooth(12, 16, b.age);
-    for (const { p, v, g } of b.bits) for (let lag = 0; lag < 4; lag++) {
+    for (const { p, v, g } of b.bits) for (let lag = 0; lag < trail; lag++) {
       const at = project(p.map((q, i) => q - v[i] * lag * .035));
-      if (at) put(at[0], at[1], S * (lag ? 1 : 1.35), lag ? code('.') : g, b.tint, fade * (lag ? .8 - .2 * lag : 1.5));
+      if (at) put(at[0], at[1], S * (lag ? 1 : 1.35), lag ? code('.') : g, b.tint, fade * (lag ? .16 - .04 * lag : .55));
     }
   }
 }
@@ -451,6 +512,7 @@ function draw() {
   const cell = [cw, ch];
   gl.disable(gl.BLEND);
   fill(programs.light, { cell, centre: [cx, cy], unit, age: max(age, 0), size, edge, feed: (1 + feed) * (1 - .6 * focus) - 1, sunR, heat: smooth(2.1, BIRTH, clock), time,
+    waveR: 3 + 7 * wave.age, waveK: wave.k * exp(-1.1 * wave.age),
     boom: calm ? -1 : age, rays: quality < 1 ? 1 : 4, ...camera }, light);
 
   gl.enable(gl.SCISSOR_TEST);
@@ -484,15 +546,18 @@ function tick(now) {
   last = now;
   if (gl.isContextLost()) return;
   // drop detail on machines that can't keep up, but put it back if that didn't help
-  if (real < .25) { slow += real; frames++; }
+  // (the opening is light, so a good speed there proves nothing)
+  if (real < .7 && (clock > BIRTH + 4 || real > .1)) { slow += real; frames++; }
   if (frames === 60) {
     const lag = slow / 60;
     if (!settled && before && lag > before * .88) { quality *= 2; settled = true; resize(); }
     else if (!settled && lag > .026 && quality > .25) { before = lag; quality /= 2; resize(); }
-    else settled = true;
+    else before = 0;
     slow = frames = 0;
   }
-  clock += dt; time += dt * (calm ? .3 : 1);
+  const pace = dt * (calm ? .3 : 1);
+  clock += pace; time += pace;
+  if (held && clock < BIRTH + 1) held.start = performance.now();
   feed *= exp(-.7 * dt);
   focus += ((bodies.some(falling) ? 1 : 0) - focus) * (1 - exp(-3 * dt));   // dim the disk while a star falls
   if (!held) {
@@ -502,44 +567,88 @@ function tick(now) {
     if (!calm) { yaw += .03 * dt; pitch += .012 * sin(time * .4) * dt * smooth(1, 4, idle); }
   }
   pitch = clamp(pitch, -1.45, 1.45);
+  zoom += (zoomTo - zoom) * (1 - exp(-9 * dt)); unit = base * zoom;
+  wave.age += dt;
+  if (ghost && (ghost.grown -= 4 * dt) <= 0) ghost = null;
+  visit(dt);
   fallIn(dt * .6);
   draw();
 }
 
 // ---------- input ----------
+const fingers = new Map(), spread = () => { const [a, b] = [...fingers.values()]; return hypot(a.x - b.x, a.y - b.y); };
+const zoomBy = k => { zoomTo = clamp(zoomTo * k, .6, 2.4); };
+const carry = e => { [held.px, held.py] = place(e.offsetX * W / canvas.clientWidth, e.offsetY * H / canvas.clientHeight); };
 canvas.addEventListener('pointerdown', e => {
-  if (held || e.button) return;
-  held = { id: e.pointerId, x: e.clientX, y: e.clientY, x0: e.clientX, y0: e.clientY, at: e.timeStamp, start: e.timeStamp, moved: false };
-  spinYaw = spinPitch = idle = 0;
+  if (e.button) return;
+  touched = true;
+  if (e.isPrimary && held) { letGo(); held = null; fingers.clear(); }      // an earlier finger's release got lost
+  fingers.set(e.pointerId, { x: e.clientX, y: e.clientY });
   try { canvas.setPointerCapture(e.pointerId); } catch {}
+  if (held) { letGo(); held.moved = true; return; }              // a second finger means pinch
+  held = { id: e.pointerId, x: e.clientX, y: e.clientY, x0: e.clientX, y0: e.clientY, at: e.timeStamp, start: performance.now(), moved: false,
+    tint: pick(STAR_TINTS) };
+  carry(e);
+  spinYaw = spinPitch = idle = 0;
 });
 canvas.addEventListener('pointermove', e => {
+  const finger = fingers.get(e.pointerId);
+  if (!finger) return;
+  if (fingers.size === 2) {
+    const old = spread();
+    finger.x = e.clientX; finger.y = e.clientY;
+    if (old > 10) zoomBy(spread() / old);
+  }
+  finger.x = e.clientX; finger.y = e.clientY;
   if (!held || e.pointerId !== held.id) return;
+  if (charge()) { carry(e); return; }                            // a growing star follows the finger
   if (!held.moved && hypot(e.clientX - held.x0, e.clientY - held.y0) < 6) return;
   const dx = e.clientX - held.x, dy = e.clientY - held.y, dt = max(.004, (e.timeStamp - held.at) / 1000);
+  Object.assign(held, { x: e.clientX, y: e.clientY, at: e.timeStamp, moved: true });
+  if (fingers.size > 1) { spinYaw = spinPitch = 0; return; }
   yaw -= dx * .006; pitch = clamp(pitch + dy * .006, -1.45, 1.45);
   spinYaw = clamp(-dx * .006 / dt, -4, 4); spinPitch = clamp(dy * .006 / dt, -4, 4);
-  Object.assign(held, { x: e.clientX, y: e.clientY, at: e.timeStamp, moved: true });
 });
 for (const type of ['pointerup', 'pointercancel']) canvas.addEventListener(type, e => {
-  if (!held || e.pointerId !== held.id) return;
-  if (type === 'pointerup' && !held.moved) throwStar(e.offsetX * W / canvas.clientWidth, e.offsetY * H / canvas.clientHeight);
-  if (e.timeStamp - held.at > 80) spinYaw = spinPitch = 0;      // let go after pausing: no spin
+  fingers.delete(e.pointerId);
+  if (!held) return;
+  const [rest] = fingers;
+  if (rest) {                                                   // end of a pinch: the finger still down carries on orbiting
+    if (e.pointerId === held.id) held = { ...held, id: rest[0], x: rest[1].x, y: rest[1].y, at: e.timeStamp };
+    held.pinched = e.timeStamp;
+    return;
+  }
+  if (e.pointerId !== held.id) return;
+  if (type === 'pointercancel') letGo();
+  if (type === 'pointerup' && !held.moved) throwStar([held.px, held.py], charge(), held.tint);
+  // no spin after pausing, or from fingers leaving a pinch
+  if (e.timeStamp - held.at > 80 || e.timeStamp - held.pinched < 200) spinYaw = spinPitch = 0;
   held = null;
 });
-canvas.addEventListener('keydown', e => {
-  const turn = { ArrowLeft: [1, 0], ArrowRight: [-1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];
-  if (turn) { spinYaw += turn[0] * .5; spinPitch += turn[1] * .5; }
-  else if (e.key === ' ') { const a = random() * TAU; throwStar(cx + unit * 8 * cos(a), cy + unit * 6 * sin(a)); }
-  else return;
+canvas.addEventListener('contextmenu', e => { if (held) e.preventDefault(); });      // long press on a phone
+canvas.addEventListener('wheel', e => {
   e.preventDefault();
+  touched = true;
+  zoomBy(exp(-clamp(e.deltaY * (e.deltaMode ? 30 : 1), -120, 120) * (e.ctrlKey ? .01 : .0015)));
+}, { passive: false });
+canvas.addEventListener('keydown', e => {
+  if (e.ctrlKey || e.metaKey || e.altKey) return;               // leave browser shortcuts alone
+  const turn = { ArrowLeft: [1, 0], ArrowRight: [-1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];
+  if (turn) { spinYaw = clamp(spinYaw + turn[0] * .5, -1.5, 1.5); spinPitch = clamp(spinPitch + turn[1] * .5, -1.5, 1.5); }
+  else if (e.key === '+' || e.key === '=') zoomBy(1.15);
+  else if (e.key === '-') zoomBy(1 / 1.15);
+  else if (e.key !== ' ') return;
+  e.preventDefault();
+  touched = true;
+  const a = random() * TAU;
+  if (e.key === ' ' && !e.repeat) throwStar(place(cx + unit * 8 * cos(a), cy + unit * 6 * sin(a)), .3);
 });
 
 function fail() { $('fail').hidden = false; canvas.hidden = true; }
 try {
   if (setup()) {
     resize();
-    const watch = new ResizeObserver(resize);
+    const watch = new ResizeObserver(() => { resize(); if (camera) draw(); });     // resizing clears the canvas, so repaint at once
     watch.observe(canvas);
     canvas.addEventListener('webglcontextlost', e => e.preventDefault());
     canvas.addEventListener('webglcontextrestored', () => { light = near = far = spare = letters = sprites = null; setup(); resize(); });
