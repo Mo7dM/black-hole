@@ -1,0 +1,561 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Black hole in text</title>
+<meta name="claude:search" content="A live black hole drawn entirely with glowing text characters. Drag to orbit it and watch light bend around it, tap to throw in a star and see gravity tear it apart. Dark night scene with radio telescopes beside a lake. Also known as an ASCII art black hole, a gravitational lensing simulation or a WebGL creative coding toy.">
+<style>
+:root{color-scheme:dark}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0;background:#000;overflow:hidden}
+body{color:#e9dfd0;font:16px/1.45 Consolas,ui-monospace,Menlo,"DejaVu Sans Mono",monospace;text-shadow:0 0 8px #000,0 0 2px #000}
+canvas{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:none;cursor:grab}
+canvas:active{cursor:grabbing}
+canvas:focus-visible{outline:2px solid #ffb35c;outline-offset:-4px}
+p{margin:0}
+#fail{position:fixed;inset:0;display:grid;place-content:center;padding:24px;text-align:center}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<canvas id="sky" tabindex="0" aria-label="A black hole drawn with text characters. Arrow keys orbit the camera, space throws in a star."></canvas>
+<p id="fail" hidden>This page needs WebGL 2, which this browser has turned off or doesn't support. Try a current version of Chrome, Safari, Edge or Firefox.</p>
+
+<script>
+{
+// Distances are in Schwarzschild radii: the event horizon is at r = 1.
+const INNER = 3, OUTER = 11, GM = 289, ROLL = -14 * Math.PI / 180;
+const GOLD = [1, .62, .22], WHITE = [1, .95, .88], CYAN = [.25, .7, 1], PINK = [1, .22, .45];
+const RAMP = " .':-~=+x*o%#@", CHARS = RAMP + '|/\\';
+const code = c => CHARS.indexOf(c), SLOPE = [...'-/|\\'].map(code);
+const TAU = 2 * Math.PI, { sin, cos, exp, sqrt, hypot, min, max, floor, round, ceil, random, PI } = Math;
+const clamp = (x, a, b) => min(b, max(a, x));
+const smooth = (a, b, t) => { const x = clamp((t - a) / (b - a), 0, 1); return x * x * (3 - 2 * x); };
+const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+const $ = id => document.getElementById(id), canvas = $('sky');
+const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+// ---------- shaders ----------
+const HEAD = `#version 300 es
+precision highp float; precision highp int; precision highp sampler2D;
+float hash(vec2 p){ vec3 q = fract(vec3(p.xyx) * .1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
+`;
+const QUAD = HEAD + `void main(){ gl_Position = vec4(vec2(gl_VertexID % 2, gl_VertexID / 2) * 4. - 1., 0, 1); }`;
+
+// One pixel here is one character cell. Rows count down from the top.
+const LIGHT = HEAD + `
+uniform vec2 cell, centre; uniform float unit, age, size, edge, feed, sunR, heat, time, boom; uniform int rays;
+uniform vec3 toward, right, up;
+out vec4 color;
+const vec3 GOLD = vec3(1,.62,.22), WHITE = vec3(1,.95,.88), PINK = vec3(1,.22,.45), CYAN = vec3(.25,.7,1);
+float streak(float ring, float j){ return pow(hash(vec2(ring, mod(j, 48.)) + 7.), 2.2); }
+
+vec3 disk(vec3 p, vec3 ray, inout float clear){
+  float r = length(p.xz);
+  if (r < 3. || r > edge) return vec3(0);
+  // every ring turns at its own orbital speed
+  float pos = (r - 3.) / 8. * 25., i = floor(pos), f = pos - i, tex = 0.;
+  for (int k = 0; k < 2; k++) {
+    float ring = i + float(k), speed = 17. * pow(3. + 8. * ring / 25., -1.5);
+    float u = fract((atan(p.z, p.x) + speed * age) / 6.2831853) * 48., j = floor(u);
+    tex += (k == 0 ? 1. - f : f) * mix(streak(ring, j), streak(ring, j + 1.), u - j);
+  }
+  // Doppler beaming: the side rushing toward us is brighter
+  float beta = sqrt(.5 / (r - 1.));
+  float toward = -(ray.x * p.z - ray.z * p.x) / r / length(ray);
+  float shift = sqrt(1. - beta * beta) / (1. - beta * toward);
+  float fade = clamp((edge - r) / 2., 0., 1.) * clamp((r - 3.) / .3, 0., 1.);
+  float power = 3.1 * pow(3. / r, 1.5) * (.18 + 1.5 * tex) * pow(shift, 1.7) * fade * (1. + feed);
+  vec3 rgb = mix(mix(GOLD, PINK, clamp((r - 5.) / 6., 0., 1.)), WHITE, clamp(power / 2.2, 0., 1.));
+  vec3 glow = power * clear * rgb;
+  clear *= 1. - .75 * fade;
+  return glow;
+}
+
+vec3 trace(vec2 at){
+  // Einstein: mass curves the path of light
+  vec3 pos = 15. * toward + (right * at.x + up * at.y) / size, vel = -toward, glow = vec3(0);
+  vec3 spin = cross(pos, vel);
+  float h2 = dot(spin, spin), clear = 1.;
+  int seen = 0;
+  for (int step = 0; step < 110; step++) {
+    float r = length(pos);
+    if (r < 1.5 || (r > 16. && dot(pos, vel) > 0.)) break;   // no way back, or safely away
+    float dt = .08 * r;
+    vel -= 1.5 * h2 * pos / pow(r, 5.) * dt;
+    vec3 next = pos + vel * dt;
+    if (pos.y * next.y < 0. && seen++ < 3)
+      glow += disk(mix(pos, next, pos.y / (pos.y - next.y)), next - pos, clear);
+    pos = next;
+  }
+  return glow;
+}
+
+vec3 sun(vec2 at){
+  float d = length(at), r = d / sunR, a = atan(at.y, at.x);
+  vec2 q = at / sunR;
+  float z = sqrt(max(0., 1. - r * r)), turn = time * .39, lon = atan(q.x, z + 1e-5) + turn;
+  float boil = sin(9. * lon + 5. * q.y + 3. * sin(6. * q.y + 8. * turn)) * sin(11. * q.y + 3. * sin(4. * lon - 6. * turn));
+  float flare = 1. + .35 * sin(7. * a + 4. * turn) + .3 * sin(13. * a - 7. * turn);
+  float l = r < 1. ? (.55 + .8 * z) * (.85 + .5 * boil) : .3 * flare * exp(-(d - sunR) / (.25 + .35 * sunR));
+  l *= 1.3 + 3. * heat;
+  return l * mix(vec3(1,.42,.12), vec3(.75,.88,1.2), heat) + clamp(l - 1., 0., 2.) * .35;
+}
+
+void main(){
+  vec2 at = (gl_FragCoord.xy * cell - centre) / unit * vec2(1, -1);
+  vec3 c = vec3(0);
+  if (sunR > 0.) c += sun(at);
+  if (size > 0.) {
+    vec3 g = vec3(0);
+    for (int i = 0; i < rays; i++) {
+      vec2 o = rays == 1 ? vec2(0) : vec2(i % 2, i / 2) * .5 - .25;
+      g += trace(at + o * cell / unit);
+    }
+    c += g / float(rays);
+  }
+  if (boom >= 0. && boom < 4.) {
+    float d = length(at), R = 13. * (1. - exp(-1.6 * boom)) + .2;
+    c += 4.5 * exp(-boom * 9.) * exp(-d / (1. + 5. * min(1., boom * 8. + .3))) * WHITE;
+    c += 1.3 * exp(-pow((d - R) / (.22 + .3 * boom), 2.)) * exp(-1.7 * boom) * CYAN;
+  }
+  color = vec4(c, 1);
+}`;
+
+const LETTERS = `
+uniform sampler2D atlas; uniform vec2 cell; uniform float height;
+float ink(int glyph, ivec2 px){ return texelFetch(atlas, ivec2(glyph * int(cell.x) + px.x, px.y), 0).r; }
+`;
+const ASCII = HEAD + LETTERS + `
+uniform sampler2D light; out vec4 color;
+void main(){
+  ivec2 p = ivec2(gl_FragCoord.x, height - gl_FragCoord.y), size = ivec2(cell), at = p / size;
+  vec3 c = texelFetch(light, at, 0).rgb;
+  float l = max(c.r, max(c.g, c.b));
+  float level = clamp((1. - exp(-1.5 * l)) * (.82 + .28 * hash(vec2(at))), 0., .999);
+  color = vec4(c * ink(int(level * ${RAMP.length}.), p % size), 1);
+}`;
+const WATER = HEAD + LETTERS + `
+uniform sampler2D sky; uniform float width, shore, time; out vec4 color;
+const int WAVES[8] = int[8](0, ${[...'--~~=-.'].map(code)});
+void main(){
+  ivec2 p = ivec2(gl_FragCoord.x, height - gl_FragCoord.y - shore), size = ivec2(cell), at = p / size;
+  vec2 mid = (vec2(at) + .5) * cell;
+  float depth = height - shore, h = hash(vec2(at) + 91.);
+  vec3 seen = texture(sky, vec2(mid.x / width, 1. - shore * (1. - mid.y / depth) / height)).rgb;   // mirror image
+  float ripple = .5 + .5 * sin(time * (3. + 8. * h) + 40. * h);
+  vec3 c = (seen * 5. + vec3(.02,.035,.06)) * (.25 + 1.2 * ripple * ripple);
+  color = vec4(c * ink(WAVES[int(hash(vec2(at) + 13.) * 8.)], p % size), 1);
+}`;
+
+const POINT_V = HEAD + `
+layout(location=0) in vec4 a; layout(location=1) in vec3 rgb;
+uniform vec2 screen; out vec3 tint; flat out float glyph;
+void main(){
+  gl_Position = vec4(a.x / screen.x * 2. - 1., 1. - a.y / screen.y * 2., 0, 1);
+  gl_PointSize = a.z; glyph = a.w; tint = rgb;
+}`;
+const POINT_F = HEAD + `
+uniform sampler2D atlas; uniform float count; in vec3 tint; flat in float glyph; out vec4 color;
+void main(){ color = vec4(tint * texture(atlas, vec2((glyph + gl_PointCoord.x) / count, gl_PointCoord.y)).r, 1); }`;
+
+const SHRINK = HEAD + `
+uniform sampler2D src; uniform vec2 screen; out vec4 color;
+void main(){
+  vec2 uv = gl_FragCoord.xy / screen, d = 1. / screen;
+  vec3 c = vec3(0);
+  for (int i = 0; i < 16; i++) c += texture(src, uv + (vec2(i % 4, i / 4) - 1.5) / 4. * d).rgb;
+  color = vec4(c / 16., 1);
+}`;
+const BLUR = HEAD + `
+uniform sampler2D src; uniform vec2 dir; uniform float sigma; out vec4 color;
+void main(){
+  ivec2 p = ivec2(gl_FragCoord.xy), top = textureSize(src, 0) - 1;
+  vec3 c = vec3(0); float w = 0.;
+  for (int i = -8; i <= 8; i++) {
+    float k = exp(-.5 * float(i * i) / sigma / sigma);
+    c += k * texelFetch(src, clamp(p + i * ivec2(dir), ivec2(0), top), 0).rgb; w += k;
+  }
+  color = vec4(c / w, 1);
+}`;
+const EXPOSE = HEAD + `
+uniform sampler2D scene, near, far; uniform vec2 screen; uniform float time; out vec4 color;
+void main(){
+  vec2 uv = gl_FragCoord.xy / screen;
+  vec3 c = texelFetch(scene, ivec2(gl_FragCoord.xy), 0).rgb * 1.15 + texture(near, uv).rgb * .75 + texture(far, uv).rgb * .5;
+  color = vec4(1. - exp(-1.35 * c) + (hash(gl_FragCoord.xy + fract(time) * 100.) - .5) / 255., 1);
+}`;
+
+// ---------- WebGL plumbing ----------
+let gl, programs, scene, light, near, far, spare, letters, sprites, buffer;
+let W, H, dpr, cw, ch, shore, cols, rows, unit, cx, cy, sprite;
+let quality = 1;                       // 1 = four rays per character, below that = one
+const LIMIT = 26000, data = new Float32Array(LIMIT * 7);
+let count = 0;
+
+function program(vs, fs) {
+  const p = gl.createProgram();
+  for (const [type, src] of [[gl.VERTEX_SHADER, vs], [gl.FRAGMENT_SHADER, fs]]) {
+    const s = gl.createShader(type);
+    gl.shaderSource(s, src); gl.compileShader(s); gl.attachShader(p, s);
+    if (!gl.getShaderParameter(s, gl.COMPILE_STATUS) && !gl.isContextLost()) throw Error(gl.getShaderInfoLog(s));
+  }
+  gl.linkProgram(p);
+  const at = {};
+  for (let i = 0; i < gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS); i++) {
+    const u = gl.getActiveUniform(p, i);
+    at[u.name] = [gl.getUniformLocation(p, u.name), u.type];
+  }
+  return { p, at };
+}
+
+function use({ p, at }, values, target) {
+  gl.useProgram(p);
+  let slot = 0;
+  for (const k in values) {
+    if (!at[k]) continue;
+    const [loc, type] = at[k], v = values[k];
+    if (type === gl.SAMPLER_2D) { gl.activeTexture(gl.TEXTURE0 + slot); gl.bindTexture(gl.TEXTURE_2D, v.tex); gl.uniform1i(loc, slot++); }
+    else if (type === gl.INT) gl.uniform1i(loc, v);
+    else if (type === gl.FLOAT) gl.uniform1f(loc, v);
+    else if (type === gl.FLOAT_VEC2) gl.uniform2fv(loc, v);
+    else gl.uniform3fv(loc, v);
+  }
+  gl.bindFramebuffer(gl.FRAMEBUFFER, target ? target.fbo : null);
+  gl.viewport(0, 0, target ? target.w : W, target ? target.h : H);
+}
+const fill = (p, values, target) => { use(p, values, target); gl.drawArrays(gl.TRIANGLES, 0, 3); };
+
+function texture(filter) {
+  const tex = gl.createTexture();
+  gl.bindTexture(gl.TEXTURE_2D, tex);
+  for (const k of [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER]) gl.texParameteri(gl.TEXTURE_2D, k, filter);
+  for (const k of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T]) gl.texParameteri(gl.TEXTURE_2D, k, gl.CLAMP_TO_EDGE);
+  return tex;
+}
+function layer(w, h) {
+  const tex = texture(gl.LINEAR), fbo = gl.createFramebuffer();
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, w, h, 0, gl.RGBA, gl.HALF_FLOAT, null);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+  gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+  return { tex, fbo, w, h };
+}
+function atlas(w, h, px, filter) {
+  const c = document.createElement('canvas'), g = c.getContext('2d');
+  c.width = w * CHARS.length; c.height = h;
+  g.fillRect(0, 0, c.width, h);
+  g.fillStyle = '#fff'; g.textAlign = 'center'; g.textBaseline = 'middle';
+  g.font = `bold ${px}px Consolas, ui-monospace, Menlo, "DejaVu Sans Mono", monospace`;
+  [...CHARS].forEach((s, i) => g.fillText(s, (i + .5) * w, h * .53));
+  const tex = texture(filter);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, c);
+  return { tex };
+}
+
+function setup() {
+  gl = canvas.getContext('webgl2', { antialias: false, alpha: false, powerPreference: 'high-performance' });
+  if (!gl || !gl.getExtension('EXT_color_buffer_float') && !gl.getExtension('EXT_color_buffer_half_float')) return false;
+  programs = { light: program(QUAD, LIGHT), ascii: program(QUAD, ASCII), water: program(QUAD, WATER), points: program(POINT_V, POINT_F),
+    shrink: program(QUAD, SHRINK), blur: program(QUAD, BLUR), expose: program(QUAD, EXPOSE) };
+  gl.bindVertexArray(gl.createVertexArray());
+  buffer = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+  gl.bufferData(gl.ARRAY_BUFFER, data.byteLength, gl.DYNAMIC_DRAW);
+  gl.vertexAttribPointer(0, 4, gl.FLOAT, false, 28, 0);
+  gl.vertexAttribPointer(1, 3, gl.FLOAT, false, 28, 16);
+  gl.enableVertexAttribArray(0); gl.enableVertexAttribArray(1);
+  gl.blendFunc(gl.ONE, gl.ONE);
+  scene = null;
+  return true;
+}
+
+function resize() {
+  const w = max(1, canvas.clientWidth), h = max(1, canvas.clientHeight);
+  dpr = min(devicePixelRatio || 1, 2) * min(1, quality + .25);
+  W = canvas.width = round(w * dpr); H = canvas.height = round(h * dpr);
+  cw = max(4, round(clamp(w / 120, 5.5, 9) * dpr)); ch = round(cw * 1.62);
+  cols = ceil(W / cw); rows = floor(H * .81 / ch); shore = rows * ch;
+  unit = min(W / 19, shore / 19); cx = W / 2; cy = shore * .47;
+  sprite = round(ch * 1.35);
+  for (const l of [scene, light, near, far, ...(spare || [])]) if (l) { gl.deleteTexture(l.tex); gl.deleteFramebuffer(l.fbo); }
+  for (const a of [letters, sprites]) if (a) gl.deleteTexture(a.tex);
+  const at = n => layer(max(1, round(w / n)), max(1, round(h / n)));
+  scene = layer(W, H); light = layer(cols, rows);
+  near = at(3); far = at(12); spare = [at(3), at(12)];
+  letters = atlas(cw, ch, cw * 1.8, gl.NEAREST);
+  sprites = atlas(sprite, sprite, sprite * .8, gl.LINEAR);
+  buildShore();
+}
+
+function put(x, y, size, glyph, rgb, k) {
+  if (k < .01 || count === LIMIT || x < 0 || x > W || y < 0 || y > shore) return;
+  data.set([x, y, size, glyph, rgb[0] * k, rgb[1] * k, rgb[2] * k], 7 * count++);
+}
+
+// ---------- the shore ----------
+let ridge = [], dishes = [], beacons = [];
+const slope = (dx, dy) => SLOPE[round(((Math.atan2(-dy, dx) + TAU) % PI) / (PI / 4)) % 4];
+function stroke(points, out) {
+  for (let i = 1; i < points.length; i++) {
+    const [x0, y0] = points[i - 1], [x1, y1] = points[i], n = max(1, round(hypot(x1 - x0, y1 - y0) / (ch * .55)));
+    for (let k = .5; k < n; k++) out.push([x0 + (x1 - x0) * k / n, y0 + (y1 - y0) * k / n, slope(x1 - x0, y1 - y0)]);
+  }
+}
+function buildShore() {
+  ridge = []; dishes = []; beacons = [];
+  const s0 = shore / 884, hill = [];
+  for (let x = 0; x <= W; x += ch) { const u = x / s0; hill.push([x, shore - s0 * (8 + 26 * Math.abs(sin(u / 170 + 1)) + 9 * Math.abs(sin(u / 47)))]); }
+  stroke(hill, ridge);
+  for (const [f, big] of [[.12, 100], [.28, 62], [.39, 42], [.73, 48], [.865, 78]]) {
+    const s = big * min(s0, W / 820), x = f * W, hub = [x, shore - .95 * s];
+    const d = hypot(cx - hub[0], cy - hub[1]), aim = [(cx - hub[0]) / d, (cy - hub[1]) / d];
+    const at = (a, b) => [hub[0] - aim[1] * a * s + aim[0] * b * s, hub[1] + aim[0] * a * s + aim[1] * b * s];
+    const range = (n, f) => Array.from({ length: n + 1 }, (_, i) => f(i / n));
+    stroke(range(8, u => at((2 * u - 1) * .75, .42 * (2 * u - 1) ** 2)), dishes);
+    stroke(range(24, u => at(.75 * cos(TAU * u), .42 + .2 * sin(TAU * u))), dishes);
+    stroke([at(0, .3), at(0, .95)], dishes);
+    stroke([[x - .32 * s, shore], hub, [x + .32 * s, shore]], dishes);
+    stroke([[x - .2 * s, shore - .4 * s], [x + .2 * s, shore - .4 * s]], dishes);
+    beacons.push(at(0, .95));
+  }
+}
+
+// ---------- fixed random ingredients ----------
+const many = (n, f) => Array.from({ length: n }, f), pick = a => a[floor(random() * a.length)], span = (a, b) => a + (b - a) * random();
+const bell = () => sqrt(-2 * Math.log(1 - random())) * cos(TAU * random());
+const STARS = many(900, () => ({ x: span(-24, 24), y: span(-12, 12), z: span(.2, 1), k: span(1.5, 5), p: span(0, TAU),
+  g: code(pick(".''+*")), c: pick([[.7, .8, 1], [1, .85, .7], [.9, .9, 1]]) }));
+const FALL = many(500, () => ({ p: random(), a: span(0, TAU), h: bell() * .25 }));
+const JET = many(900, () => ({ p: random(), a: span(0, TAU), s: pick([-1, 1]), w: sqrt(random()), g: code(random() < .3 ? '+' : '|') }));
+const SPARKS = many(1400, () => {
+  const v = [bell(), bell(), bell()], n = hypot(...v), s = (random() < .55 ? span(.88, 1) : span(.15, .8)) / n;
+  return { x: v[0] * s, y: v[1] * s, big: v[2] * s > .45, life: span(1.6, 3.4), g: code(pick('*+xo*')),
+    line: slope(v[0], -v[1]), c: pick([WHITE, WHITE, GOLD, GOLD, PINK, CYAN]) };
+});
+
+// ---------- state ----------
+const BIRTH = 3.2;                     // seconds the dying star lasts
+let clock = calm ? 12 : 0, time = 0, feed = 0, bodies = [];
+let yaw = 0, pitch = .2, spinYaw = 0, spinPitch = 0, held = null, idle = 0, camera;
+
+function aim() {
+  const c = cos(pitch), s = sin(pitch), a = cos(yaw), b = sin(yaw), cr = cos(ROLL), sr = sin(ROLL);
+  const r = [a, 0, -b], u = [-s * b, c, -s * a];
+  camera = { toward: [c * b, s, c * a], right: r.map((v, i) => v * cr - u[i] * sr), up: r.map((v, i) => v * sr + u[i] * cr) };
+}
+
+/** World point to screen, with light from behind the hole bent around it. Null when the hole hides it. */
+function project(p) {
+  let x = dot(p, camera.right), y = dot(p, camera.up);
+  const depth = dot(p, camera.toward), r = hypot(x, y) + 1e-6;
+  if (depth < 0) {
+    const bent = (r + sqrt(r * r - 8 * depth)) / 2;       // gravitational lens equation
+    if (bent < 2.6) return null;
+    x *= bent / r; y *= bent / r;
+  } else if (hypot(r, depth) < 1) return null;
+  return [cx + unit * x, cy - unit * y];
+}
+
+function throwStar(px, py) {
+  if (clock < BIRTH + 1) return;
+  let X = (px - cx) / unit, Y = (cy - py) / unit;
+  const d = hypot(X, Y) || 1, k = max(d, 7) / d;
+  if (hypot(X, Y) < .01) X = 1;
+  X *= k; Y *= k;
+  const p = [0, 1, 2].map(i => camera.right[i] * X + camera.up[i] * Y), r = hypot(...p);
+  // sideways push along the disk's rotation, too slow to stay in orbit
+  let v = [p[2], 0, -p[0]];
+  if (hypot(...v) < r * .3) v = camera.right.slice();
+  const speed = .97 * sqrt(GM * r) / (r - 1) / hypot(...v), tint = pick([CYAN, WHITE, GOLD, PINK]);
+  if (bodies.length >= 12) bodies.shift();
+  bodies.push({ age: 0, tint, bits: many(240, () => {
+    const o = [bell(), bell(), bell()].map(q => q * .22);
+    return { p: p.map((q, i) => q + o[i]), v: v.map(q => q * speed + bell() * .35), g: code(pick('*+x.')) };
+  }) });
+}
+
+function fallIn(dt) {
+  for (const b of bodies) {
+    b.age += dt;
+    for (let step = 0; step < 4; step++) {
+      const h = dt / 4, drag = exp(-.05 * h), flat = exp(-.5 * h);
+      for (const { p, v } of b.bits) {
+        const r = hypot(p[0], p[1], p[2]);
+        if (r < 1.4) { p[0] = NaN; feed = min(feed + .006, 1.6); continue; }
+        if (!(r > 0)) continue;
+        const a = -GM / ((r - 1) * (r - 1)) / r * h;      // gravity, steeper near the horizon
+        for (let i = 0; i < 3; i++) { v[i] = (v[i] + p[i] * a) * drag; p[i] += v[i] * h; }
+        p[1] *= flat; v[1] *= flat;
+      }
+    }
+    b.bits = b.bits.filter(({ p }) => p[0] === p[0] && hypot(...p) < 60);
+  }
+  bodies = bodies.filter(b => b.bits.length && b.age < 16);
+}
+
+// ---------- drawing ----------
+function drawPoints(age, mass) {
+  const S = sprite, lens = 3 * mass;
+  for (const s of STARS) {
+    let x = s.x + .5 * s.z * sin(time * .2) - 3 * s.z * sin(yaw), y = s.y + 2 * s.z * sin(pitch);
+    const r = hypot(x, y) + 1e-6, bent = (r + sqrt(r * r + 4 * lens * lens)) / 2;
+    put(cx + unit * x * bent / r, cy + unit * y * bent / r, S, s.g, s.c, .75 * s.z * (.55 + .45 * sin(s.k * time + s.p)) * min(bent / r, 3));
+  }
+  if (age > 0) {
+    const on = smooth(0, 1.2, age);
+    for (const f of FALL) for (let lag = 0; lag < 4; lag++) {
+      const u = (f.p + max(0, age - lag * .05) * .28) % 1, r = 5 + 13 * (1 - u) ** .7, a = f.a - 26 * r ** -.9 - .3 * age;
+      const at = project([r * cos(a), f.h * r / 8, r * sin(a)]);
+      if (at) put(at[0], at[1], S, code(lag ? '.' : '*'), PINK.map((c, i) => c + (GOLD[i] - c) * u), 1.3 * on * sin(PI * u) * (1 - .25 * lag));
+    }
+    const reach = 9.5 * smooth(1.2, 2.6, age), bright = 1.2 * (1 + feed) * smooth(1.2, 1.8, age);
+    for (const j of JET) {
+      const u = (j.p + age * 1.1) % 1, h = 1.2 + u * reach, w = j.w * (.1 + .05 * h), a = j.a + 5 * age - .9 * h;
+      const at = project([w * cos(a), j.s * h, w * sin(a)]), m = .6 * (1 - u) ** 3;
+      if (at) put(at[0], at[1], S, j.g, CYAN.map((c, i) => c * (1 - m) + WHITE[i] * m), bright * (1 - u) ** 1.2);
+    }
+  }
+  if (age >= 0 && age < 3.6) for (const s of SPARKS) {
+    const fade = 1 - age / s.life;
+    if (fade <= 0) continue;
+    const hot = exp(-3 * age), rgb = s.c.map((c, i) => c + (WHITE[i] - c) * hot);
+    for (let lag = 0; lag < 6; lag++) {
+      const t = max(0, age - lag * .045), d = unit * 10 * (1 - exp(-1.9 * t));
+      put(cx + s.x * d, cy - s.y * d + unit * .28 * t * t, lag || !s.big ? S : S * 1.6, lag ? s.line : s.g, rgb,
+        fade * (lag ? .75 * .72 ** lag : 1.2 + .5 * sin(40 * age + 9 * s.life)));
+    }
+  }
+  for (const b of bodies) {
+    const fade = 1 - smooth(12, 16, b.age);
+    for (const { p, g } of b.bits) {
+      const at = project(p), hot = clamp(1.6 - hypot(...p) / 7, 0, 1);
+      if (at) put(at[0], at[1], S, g, b.tint.map((c, i) => c + (WHITE[i] - c) * hot), fade * (.7 + .6 * hot));
+    }
+  }
+}
+
+function drawShore(glow) {
+  for (const [marks, base] of [[ridge, [.05, .08, .14]], [dishes, [.22, .34, .5]]]) {
+    const mean = (base[0] + base[1] + base[2]) / 3, rgb = base.map((b, i) => b + mean * 2 * glow[i]);
+    for (const [x, y, g] of marks) put(x, y, sprite, g, rgb, 1);
+  }
+  beacons.forEach(([x, y], i) => put(x, y, sprite, code('*'), [1.6, .2, .12], sin(3 * time + i) > 0 ? 1 : .35));
+}
+
+function glowFrom(source) {
+  const { shrink, blur } = programs;
+  for (const [from, to, tmp, sigma] of [[source, near, spare[0], 1.9], [near, far, spare[1], 3]]) {
+    fill(shrink, { src: from, screen: [tmp.w, tmp.h] }, to);
+    fill(blur, { src: to, dir: [1, 0], sigma }, tmp);
+    fill(blur, { src: tmp, dir: [0, 1], sigma }, to);
+  }
+}
+
+function draw() {
+  const age = clock - BIRTH, born = age > 0;
+  const mass = smooth(-.3, .8, age), size = born ? .04 + .96 * smooth(-.1, .9, age) : 0;
+  const sunR = born ? 0 : (2 + 1.8 * smooth(.3, 2.5, clock)) * (1 - smooth(2.6, BIRTH, clock)) + .05;
+  const edge = INNER + .2 + (OUTER - INNER) * smooth(0, 2.4, age);
+  aim();
+  const cell = [cw, ch];
+  gl.disable(gl.BLEND);
+  fill(programs.light, { cell, centre: [cx, cy], unit, age: max(age, 0), size, edge, feed, sunR, heat: smooth(2.1, BIRTH, clock), time,
+    boom: calm ? -1 : age, rays: quality < 1 ? 1 : 4, ...camera }, light);
+
+  gl.enable(gl.SCISSOR_TEST);
+  gl.scissor(0, H - shore, W, shore);
+  fill(programs.ascii, { light, atlas: letters, cell, height: H }, scene);
+  count = 0;
+  drawPoints(calm && age < 3.6 ? 3.6 : age, mass);
+  const flash = calm ? 0 : born ? 1.4 * exp(-5 * age) : 0, warm = born ? .25 * mass * (1 + feed) : .1 * sunR;
+  drawShore([1, .8, .6].map(c => flash + warm * c));
+  gl.bufferSubData(gl.ARRAY_BUFFER, 0, data, 0, count * 7);
+  gl.enable(gl.BLEND);
+  use(programs.points, { atlas: sprites, count: CHARS.length, screen: [W, H] }, scene);
+  gl.drawArrays(gl.POINTS, 0, count);
+  gl.disable(gl.BLEND);
+  gl.disable(gl.SCISSOR_TEST);
+
+  glowFrom(scene);
+  gl.enable(gl.SCISSOR_TEST);
+  gl.scissor(0, 0, W, H - shore);
+  fill(programs.water, { sky: far, atlas: letters, cell, width: W, height: H, shore, time }, scene);
+  gl.disable(gl.SCISSOR_TEST);
+  glowFrom(scene);
+  fill(programs.expose, { scene, near, far, screen: [W, H], time }, null);
+}
+
+// ---------- loop ----------
+let last = 0, slow = 0, frames = 0, before = 0, settled = false;
+function tick(now) {
+  requestAnimationFrame(tick);
+  const real = (now - last) / 1000, dt = min(real, .05);
+  last = now;
+  if (gl.isContextLost()) return;
+  // drop detail on machines that can't keep up, but put it back if that didn't help
+  if (real < .25) { slow += real; frames++; }
+  if (frames === 60) {
+    const lag = slow / 60;
+    if (!settled && before && lag > before * .88) { quality *= 2; settled = true; resize(); }
+    else if (!settled && lag > .026 && quality > .25) { before = lag; quality /= 2; resize(); }
+    else settled = true;
+    slow = frames = 0;
+  }
+  clock += dt; time += dt * (calm ? .3 : 1);
+  feed *= exp(-.7 * dt);
+  if (!held) {
+    idle += dt;
+    yaw += spinYaw * dt; pitch += spinPitch * dt;
+    spinYaw *= exp(-2.5 * dt); spinPitch *= exp(-2.5 * dt);
+    if (!calm) { yaw += .03 * dt; pitch += .012 * sin(time * .4) * dt * smooth(1, 4, idle); }
+  }
+  pitch = clamp(pitch, -1.45, 1.45);
+  fallIn(dt);
+  draw();
+}
+
+// ---------- input ----------
+canvas.addEventListener('pointerdown', e => {
+  if (held || e.button) return;
+  held = { id: e.pointerId, x: e.clientX, y: e.clientY, x0: e.clientX, y0: e.clientY, at: e.timeStamp, start: e.timeStamp, moved: false };
+  spinYaw = spinPitch = idle = 0;
+  try { canvas.setPointerCapture(e.pointerId); } catch {}
+});
+canvas.addEventListener('pointermove', e => {
+  if (!held || e.pointerId !== held.id) return;
+  if (!held.moved && hypot(e.clientX - held.x0, e.clientY - held.y0) < 6) return;
+  const dx = e.clientX - held.x, dy = e.clientY - held.y, dt = max(.004, (e.timeStamp - held.at) / 1000);
+  yaw -= dx * .006; pitch = clamp(pitch + dy * .006, -1.45, 1.45);
+  spinYaw = clamp(-dx * .006 / dt, -4, 4); spinPitch = clamp(dy * .006 / dt, -4, 4);
+  Object.assign(held, { x: e.clientX, y: e.clientY, at: e.timeStamp, moved: true });
+});
+for (const type of ['pointerup', 'pointercancel']) canvas.addEventListener(type, e => {
+  if (!held || e.pointerId !== held.id) return;
+  if (type === 'pointerup' && !held.moved) throwStar(e.offsetX * W / canvas.clientWidth, e.offsetY * H / canvas.clientHeight);
+  if (e.timeStamp - held.at > 80) spinYaw = spinPitch = 0;      // let go after pausing: no spin
+  held = null;
+});
+canvas.addEventListener('keydown', e => {
+  const turn = { ArrowLeft: [1, 0], ArrowRight: [-1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];
+  if (turn) { spinYaw += turn[0] * .5; spinPitch += turn[1] * .5; }
+  else if (e.key === ' ') { const a = random() * TAU; throwStar(cx + unit * 8 * cos(a), cy + unit * 6 * sin(a)); }
+  else return;
+  e.preventDefault();
+});
+
+function fail() { $('fail').hidden = false; canvas.hidden = true; }
+try {
+  if (setup()) {
+    resize();
+    const watch = new ResizeObserver(resize);
+    watch.observe(canvas);
+    canvas.addEventListener('webglcontextlost', e => e.preventDefault());
+    canvas.addEventListener('webglcontextrestored', () => { light = near = far = spare = letters = sprites = null; setup(); resize(); });
+    requestAnimationFrame(now => { last = now; tick(now); });
+  } else fail();
+} catch (e) { console.error(e); fail(); }
+}
+</script>
+</body>
+</html>
